@@ -10,6 +10,7 @@ import { ProxyLogStore } from "./proxy-log-store.js";
 import { computeAc1b, statsFromLogs } from "./proxy-analyzer.js";
 import type { ProxyLogEntry, } from "./proxy-log-store.js";
 import type { LiveStats } from "./proxy-server.js";
+import { describeIdentitySignals } from "./identity-signals/describe.js";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -41,7 +42,7 @@ const program = new Command();
 program
   .name("bazaarlink-probe")
   .description("Run OpenAI-compatible API quality & integrity probes")
-  .version("0.11.0");
+  .version("0.12.0");
 
 program
   .command("run")
@@ -60,6 +61,9 @@ program
   .option("--judge-model <id>", "Judge model ID")
   .option("--judge-threshold <n>", "Judge score threshold 1-10 (default: 7)", "7")
   .option("--claimed-model <model>", "Model name the vendor claims — used for identity verification")
+  .option("--identity-probes", "Also send the small active identity requests chosen by the claim (Claude / GPT / Gemini)", false)
+  .option("--anthropic-base-url <url>", "Anthropic Messages endpoint for the Claude identity requests (e.g. https://api.example.com/v1)")
+  .option("--anthropic-api-key <key>", "Key for --anthropic-base-url (default: --api-key)")
   .option("--quiet", "Suppress per-probe progress output", false)
   .action(async (opts: {
     baseUrl: string;
@@ -76,6 +80,9 @@ program
     judgeModel?: string;
     judgeThreshold: string;
     claimedModel?: string;
+    identityProbes: boolean;
+    anthropicBaseUrl?: string;
+    anthropicApiKey?: string;
     quiet: boolean;
   }) => {
     const timeoutMs = parseInt(opts.timeout, 10) || 180_000;
@@ -147,6 +154,11 @@ program
       judge,
       baseline,
       claimedModel: opts.claimedModel,
+      identityProbes: {
+        active: opts.identityProbes,
+        anthropicBaseUrl: opts.anthropicBaseUrl,
+        anthropicApiKey: opts.anthropicApiKey,
+      },
       onProgress: (result, index, total) => {
         if (!opts.quiet) {
           const ic = icon(result);

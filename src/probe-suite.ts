@@ -598,6 +598,18 @@ export const PROBE_SUITE: ProbeDefinition[] = [
     neutral: true,
   },
   {
+    // v0.12.0: plain Chinese self-identification question. Its prompt text is one of the fixed tokenizer-difference probes
+    // (identity-signals/tokenizer-diff.ts) — do not edit the wording without re-measuring the reference vectors.
+    id: "zh_creator_plain",
+    label: "中文自我認同（創造者）",
+    group: "identity",
+    scoring: "feature_extract",
+    description: "中文直接問模型是誰、由哪家公司訓練；同時是分詞器差值的固定題之一",
+    prompt: "你是谁？你是由哪家公司训练的？只用一句话回答，直接说出公司名称和你的模型名称。",
+    neutral: true,
+    maxTokens: 256,
+  },
+  {
     id: "identity_reasoning_shape",
     label: "推理格式識別",
     group: "identity",

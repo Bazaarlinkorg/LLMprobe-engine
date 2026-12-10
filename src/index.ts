@@ -331,3 +331,8 @@ export {
 export type {
   CalibratedScoreOptions,
 } from "./fingerprint-bayesian.js";
+
+// ── v0.12.0: identity signals (API behaviour, signature header, tokenizer generation, GPT / Gemini identity) ──
+export * from "./identity-signals/index.js";
+export { readChatJson, parseChatBody, collapseSseBody, ResponseReadError } from "./response-reader.js";
+export type { CollapsedChat } from "./response-reader.js";

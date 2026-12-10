@@ -1,6 +1,7 @@
 // src/runner.ts — Core probe runner for @bazaarlink/probe-engine (MIT)
 // No framework dependencies — uses only Node.js 18+ built-in fetch.
 
+import { readChatJson } from "./response-reader.js";
 import { PROBE_SUITE, autoScore, generateCanary, type ProbeDefinition } from "./probe-suite.js";
 import { computeProbeScore } from "./probe-score.js";
 import { classifyPreflightResult } from "./probe-preflight.js";
@@ -15,6 +16,7 @@ import { judgeFingerprint } from "./fingerprint-judge.js";
 import { embedProbeResponses, pickTopVectorScores, type ReferenceEmbedding } from "./fingerprint-vectors.js";
 import { fuseScores } from "./fingerprint-fusion.js";
 import type { IdentityAssessment } from "./identity-report.js";
+import { collectIdentitySignals, type IdentitySignals } from "./identity-signals/run.js";
 
 export interface ProbeResult {
   probeId: string;
@@ -45,6 +47,8 @@ export interface RunReport {
   totalOutputTokens: number | null;
   results: ProbeResult[];
   identityAssessment?: IdentityAssessment;
+  /** v0.12.0: tokenizer generation (always, zero extra requests) and, with `identityProbes.active`, the active identity signals. */
+  identitySignals?: IdentitySignals;
 }
 
 /**
@@ -102,6 +106,18 @@ export interface RunOptions {
     modelId: string;
     /** Reference embeddings (family → embedding vector). If absent, vector signal is skipped. */
     references?: ReferenceEmbedding[];
+  };
+  /**
+   * v0.12.0 identity signals. The passive part (tokenizer generation from the probes already sent) always runs.
+   * `active: true` also sends the small identity requests chosen by the claim (Claude API behaviour / output cap / signature header,
+   * GPT reasoning-effort profile, Gemini short-sentence tokens / output cap). Default: off.
+   */
+  identityProbes?: {
+    active?: boolean;
+    /** Anthropic Messages endpoint for the Claude active signals (e.g. https://api.example.com/v1). Absent → Claude active signals skipped. */
+    anthropicBaseUrl?: string;
+    /** Key for the Anthropic endpoint (defaults to apiKey). */
+    anthropicApiKey?: string;
   };
 }
 
@@ -173,7 +189,7 @@ Respond ONLY with valid JSON: {"score": <number 1-10>, "reason": "<one sentence>
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { passed: null, reason: `Judge API error: HTTP ${res.status}` };
-    const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const data = await readChatJson<unknown>(res) as { choices?: Array<{ message?: { content?: string } }> };
     const text = data.choices?.[0]?.message?.content ?? "";
     const scored = parseJudgeScore(text);
     if (!scored) return { passed: null, reason: `Judge returned unparseable response: ${text.slice(0, 100)}` };
@@ -288,7 +304,7 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
             signal: AbortSignal.timeout(timeoutMs),
           });
           if (!r.ok) return null;
-          const d = await r.json() as { choices?: Array<{ message?: { content?: string } }> };
+          const d = await readChatJson<unknown>(r) as { choices?: Array<{ message?: { content?: string } }> };
           return (d.choices?.[0]?.message?.content ?? "").trim();
         } catch { return null; }
       };
@@ -387,7 +403,7 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
             signal: AbortSignal.timeout(timeoutMs),
           });
           if (!r.ok) { responses.push("__ERROR__"); continue; }
-          const d = await r.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+          const d = await readChatJson<unknown>(r) as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
           responses.push((d.choices?.[0]?.message?.content ?? "").trim());
           if (i === 0) { inTok = d.usage?.prompt_tokens ?? null; outTok = d.usage?.completion_tokens ?? null; }
         } catch { responses.push("__EXCEPTION__"); }
@@ -415,7 +431,7 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
           body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: message }], max_tokens: 256, stream: false }),
           signal: AbortSignal.timeout(timeoutMs),
         });
-        const j = await r.json() as { choices?: Array<{ message?: { content?: string } }> };
+        const j = await readChatJson<unknown>(r) as { choices?: Array<{ message?: { content?: string } }> };
         return j.choices?.[0]?.message?.content ?? "";
       };
       try {
@@ -535,7 +551,7 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
           }
         }
       } else {
-        const data = await res.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+        const data = await readChatJson<unknown>(res) as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
         fullText = data.choices?.[0]?.message?.content ?? "";
         inputTokens = data.usage?.prompt_tokens ?? null;
         outputTokens = data.usage?.completion_tokens ?? null;
@@ -708,6 +724,19 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
     }
   }
 
+  // ── Identity signals (v0.12.0) ────────────────────────────────────────────
+  let identitySignals: IdentitySignals | undefined;
+  try {
+    const ip = options.identityProbes;
+    identitySignals = await collectIdentitySignals(results, {
+      active: ip?.active === true,
+      modelId,
+      claimedModel: options.claimedModel,
+      openai: { baseUrl, apiKey },
+      anthropic: ip?.anthropicBaseUrl ? { baseUrl: ip.anthropicBaseUrl, apiKey: ip.anthropicApiKey ?? apiKey } : null,
+    });
+  } catch { /* identity signals are additive — never fail the run */ }
+
   // ── Finalize ──────────────────────────────────────────────────────────────
   const completedAt = new Date().toISOString();
   const { low, high } = computeProbeScore(results.map(r => ({ status: r.status, passed: r.passed, neutral: r.neutral })));
@@ -726,5 +755,6 @@ export async function runProbes(options: RunOptions): Promise<RunReport> {
     totalOutputTokens: totalOut > 0 ? totalOut : null,
     results,
     identityAssessment,
+    identitySignals,
   };
 }
