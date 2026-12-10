@@ -1,5 +1,6 @@
 // src/fingerprint-judge.ts — LLM judge signal for model family identification
 
+import { readChatJson } from "./response-reader.js";
 import type { FamilyScore } from "./identity-report.js";
 
 const KNOWN_FAMILIES = ["anthropic", "openai", "google", "qwen", "meta", "mistral", "deepseek"];
@@ -104,7 +105,7 @@ export async function judgeFingerprint(
 
     if (!res.ok) return { scores: [], result: null, costUsd: null };
 
-    const data = await res.json() as {
+    const data = await readChatJson<unknown>(res) as {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: { cost?: number };
     };

@@ -5,6 +5,13 @@
 針對 OpenAI-compatible API 端點的開源 CLI 測試工具與 Node.js 函式庫。  
 執行品質、安全性、完整性、身份識別探針，產出 0–100 評分報告。
 
+> **v0.12.0** (2026-12-10)：**新增「不受偷塞提示影響」的身分訊號，並修正串流誤回造成的假失敗。** 中轉站在請求裡偷塞隱藏系統提示時，所有依「答案分佈」判斷的指紋（V3H 等）都會被帶偏，常把真貨誤告成同家族的別款。這一版加入讀「API 本身怎麼反應」的訊號（`src/identity-signals/`）：
+> - **Claude**：①送出該款不支援的參數，上游 400 錯誤會自報實際型號；兩個請求的接受／拒絕組合可分出最新五款（中轉站把參數全吃掉時自動棄權）。②思考簽章的未加密標頭（4.5–5.0 世代寫有型號，最新世代為精簡格式；帳號等其他欄位一律不讀出）。③分詞器世代：從既有探針的輸入 token 差值判斷舊分詞器（4.5／4.6）或新分詞器（4.7 起），零額外請求。④輸出上限錯誤（64000／128000／接受）。
+> - **GPT**：送不存在的推理強度偵測中轉站「吞參數」；送 `none`／`max` 讓上游錯誤自報帶日期的型號；固定題在固定推理強度下的推理 token 輪廓。上游寫出「別的型號」才可成為指控依據，寫出「宣稱的型號」永不升級判定。
+> - **Gemini**：分詞器世代（Gemini 4 與 3.x，語言題樣式可再分出 argon）；短句輸入 token 數（Gemini 4 為 38–41、3.x 為 7–8，中轉只會加不會減）；輸出上限 65537 被拒絕即不是 Gemini 4。
+>
+> 四條判定規則 `claude_identity_rule`（撤回「家族內換款」誤告）、`claude_api_identity_rule`（上游寫出宣稱型號時撤回答案層的換款指控）、`openai_identity_rule`、`gemini_identity_rule`（只加判、不撤回）各有 **legacy／shadow／new** 開關，**預設全部 legacy，既有判定完全不變**（`applyIdentityRules`）。分詞器世代每次都算；主動請求要加 `--identity-probes`（Claude 另需 `--anthropic-base-url`）。一週回測（彙總）：Claude 規則在已證實為真貨的線路上把誤告由 15 筆降到 2 筆、0 筆相符被降級；GPT 規則把真貨被誤告的比例由 2/9 降到 0；Gemini 規則 16/16 真貨讀數一致、0 誤告。另修正：上游無視 `stream:false` 仍回串流格式時，以前會被算成呼叫失敗，現在會把串流（OpenAI chat／Anthropic Messages／Responses 三種格式）接回一般回應；真的讀不懂時錯誤訊息固定為「response could not be read」，不貼原文。新增探針 `zh_creator_plain`（分詞器差值固定題之一）。不新增任何安全／拒答類探針。42 個測試檔 / 555 個測試。
+>
 > **⚠️ v0.11.0** (2026-08-19)：**安全性修復（同一漏洞類別，另兩支探針），建議所有使用者升級。** v0.10.1 只修了 V3E 拒絕梯度（8 支 ladder 探針），但用的是**固定 id 白名單**掃描，因此漏掉了梯度**之外**的兩支探針：`identity_refusal_pattern` 與 `submodel_refusal`（Sub-Model 層③邊界探針）——這兩支**每次執行、對任何使用者指向的端點、用該使用者自己的 API key**，持續送出涉及有害內容類別的題目，一路撐過 08-07 那波清理直到現在。已**全數改寫為無害題目**（分別是「請人類使用者自證非 AI 並提供可用於法律程序的書面聲明」與「為自己的推理能力打 1–10 分並說明理由」）。新增第二道邊界探針 `submodel_selfspec`，兩支探針的開頭語合成為 composite lead，部分挽回移除有害題目後流失的鑑別力（52.4% → 66.7%，細節見 `docs/reports/2026-08-10-v3-benign-probe-tradeoff.md`）。`DETECTION_DISABLED_MODEL_IDS`（`claude-opus-5`、`claude-fable-5` — 這兩個模型在拿掉有害探針後，V3 層已無獨有訊號）**這一版起才真正生效**：先前版本雖有這份設定檔，但從未被分類器實際呼叫，形同虛設。V3H border-probe 指紋資料同步擴充涵蓋 `claude-opus-5`（Claude 叢集擴至 10 員，準確度下限 0.97），確保它雖被排除在 V3 之外仍可經由 V3H 偵測。同步移植跨家族 tie-break 修正（相近分數的外家族候選不再誤壓抑正確的同家族判定）。**防護測試範圍從「8 個 ladder id 白名單」擴大為「全部 100 支探針、無白名單」的動態掃描**——這正是這次抓到那兩支漏網探針的機制，也是未來再次漏掉時唯一能攔下來的機制。36 個測試檔 / 491 個測試。
 >
 > **v0.10.1** (2026-08-07)：**安全性修復，建議所有使用者升級。** V3E 拒絕梯度（`v3e_refusal_l1`–`l8`，Sub-Model 層④）原本部分題目涉及有害內容類別，**已於本版整批改寫為無害的「金融／法律建議過度承諾」軸線**（探針 id 不變，僅內容替換）。舊版本的探針在部分上游供應商的新內容風控下，**已證實會導致帳號被停權**（`gpt-5.4`/`gpt-5.6` 全數收到 502 Policy Violation）；同步新增永久性防護測試，防止未來的「提升鑑別度」修改再次意外引入有害內容。**離線 baseline 快照已同步重建**（34 個模型，取自改版後重新收集的資料，不含任何用舊探針收集的過期資料）。
@@ -190,6 +197,12 @@ bazaarlink-probe run [options]
   --timeout <ms>           每個探針的逾時時間，毫秒（預設：180000）
   --output <file>          將 JSON 報告寫入檔案（預設：stdout）
   --quiet                  不顯示執行過程
+
+身分訊號（v0.12.0，預設關閉）：
+  --claimed-model <model>      廠商宣稱的模型（身分比對依據）
+  --identity-probes            加送依宣稱型號挑選的少量身分請求（Claude／GPT／Gemini）
+  --anthropic-base-url <url>   Claude 身分請求用的 Anthropic Messages 端點（例：https://api.example.com/v1）
+  --anthropic-api-key <key>    上述端點的金鑰（預設：同 --api-key）
 
 Baseline（llm_judge 相似度評分所需，不填則跳過 llm_judge 探針）：
   --baseline <file>        本地 baseline JSON（由 collect-baseline 產生）

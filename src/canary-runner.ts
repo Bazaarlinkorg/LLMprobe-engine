@@ -4,6 +4,7 @@
 // No LLM judge — all answers compared by exact string / regex match.
 // Verdict: healthy (≥80%), degraded (≥50%), failed (<50%), error.
 
+import { readChatJson } from "./response-reader.js";
 import { CANARY_BENCH, scoreCanaryAnswer, type CanaryAnswerResult } from "./canary-bench.js";
 
 export interface CanaryInput {
@@ -60,7 +61,7 @@ export async function runCanary(input: CanaryInput): Promise<CanaryResult> {
         details.push({ ...scoreCanaryAnswer(item, null), latencyMs });
         continue;
       }
-      const data = await res.json() as {
+      const data = await readChatJson<unknown>(res) as {
         model?: string;
         choices?: Array<{ message?: { content?: string } }>;
       };
